@@ -415,6 +415,7 @@
           <div class="card">
             <div class="card-header" style="margin-bottom:12px">
               <div class="card-title">Productos</div>
+              <button class="btn btn-sm btn-secondary" onclick="abrirModalProducto()">+ Nuevo producto</button>
             </div>
             <input type="text" id="receta-buscar" placeholder="🔍 Buscar producto..." oninput="renderRecetaLista()" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:var(--radius-sm);font-family:'DM Sans',sans-serif;font-size:13px;outline:none;margin-bottom:12px">
             <div id="receta-prod-lista" style="max-height:480px;overflow-y:auto"></div>
@@ -432,6 +433,7 @@
               <div>
                 <div class="card-title" id="receta-prod-nombre">—</div>
                 <div class="hint">Costo total = base + insumos seleccionados</div>
+                <div class="hint" id="receta-sin-receta" style="display:none;color:var(--accent2)"></div>
               </div>
               <button class="btn btn-primary btn-sm" onclick="guardarReceta()">💾 Guardar</button>
             </div>
@@ -719,6 +721,26 @@
   </div>
 </div>
 
+<!-- MODAL NUEVO PRODUCTO -->
+<div id="modal-producto" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:200; align-items:center; justify-content:center;" onclick="if(event.target.id==='modal-producto')cerrarModalProducto()">
+  <div style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:32px; width:420px; max-width:95vw;" onclick="event.stopPropagation()">
+    <h3 style="font-family:'Syne',sans-serif; font-size:16px; font-weight:800; margin-bottom:20px;">Nuevo Producto</h3>
+    <div class="form-group">
+      <label>Nombre</label>
+      <input type="text" id="producto-nombre" placeholder="Ej: Vaso térmico 600 ml" onkeydown="if(event.key==='Enter')guardarProductoNuevo()">
+    </div>
+    <div class="form-group">
+      <label>Costo unitario ($)</label>
+      <input type="number" id="producto-costo" placeholder="0" min="0" onkeydown="if(event.key==='Enter')guardarProductoNuevo()">
+      <div class="hint">Si después le armás la receta (base + producción + insumos), se usa el costo de la receta.</div>
+    </div>
+    <div class="flex gap-8 justify-between mt-16">
+      <button class="btn btn-secondary" onclick="cerrarModalProducto()">Cancelar</button>
+      <button class="btn btn-primary" onclick="guardarProductoNuevo()">Guardar producto</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL NUEVO/EDITAR EVENTO -->
 <div id="modal-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:200; align-items:center; justify-content:center;" onclick="closeModal(event)">
   <div style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:32px; width:500px; max-width:95vw;" onclick="event.stopPropagation()">
@@ -829,6 +851,7 @@ let state = {
   checklist: [...CHECKLIST_DEFAULT],
   insumos: [],
   recetas: {},
+  productosCustom: [],
 };
 
 let _isSyncingFromRemote = false;
@@ -894,6 +917,21 @@ function getActiveEvent() {
   return state.eventos.find(e => e.id === state.activeEventId) || null;
 }
 
+// Catálogo completo: productos originales + los creados desde la app (guardados en Firebase)
+function todosLosProductos() {
+  const custom = (state.productosCustom || []).map(p => ({ ...p, custom: true }));
+  return [...PRODUCTOS_DEFAULT, ...custom];
+}
+
+function escHtml(t) {
+  return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Texto seguro para usar entre comillas simples dentro de un onclick
+function jsArg(t) {
+  return escHtml(String(t).replace(/\\/g,'\\\\').replace(/'/g,"\\'"));
+}
+
 // ============================================================
 // NAVIGATION
 // ============================================================
@@ -918,7 +956,7 @@ function getCostoProducto(nombre) {
   const rec = state.recetas[nombre];
   if (!rec) {
     // fallback al default
-    const def = PRODUCTOS_DEFAULT.find(p => p.nombre === nombre);
+    const def = todosLosProductos().find(p => p.nombre === nombre);
     return def ? def.costo : 0;
   }
   const base = rec.costoBase || 0;
@@ -1159,7 +1197,7 @@ function renderProductosTable() {
     <tr id="row-${i}">
       <td>
         <select onchange="changeProducto(${i}, this.value)" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--radius-sm);font-family:'DM Sans',sans-serif;font-size:13px;outline:none;width:200px">
-          ${PRODUCTOS_DEFAULT.map(pd => `<option value="${pd.nombre}" ${pd.nombre === p.nombre ? 'selected' : ''}>${pd.nombre}</option>`).join('')}
+          ${opcionesProducto(p.nombre)}
         </select>
       </td>
       <td class="money text-muted">${fmt(p.costo)}</td>
@@ -1183,6 +1221,13 @@ function renderProductosTable() {
   `).join('');
 
   recalcAll();
+}
+
+function opcionesProducto(seleccionado) {
+  const lista = todosLosProductos();
+  // Si el producto de la fila ya no está en el catálogo, se muestra igual para no perderlo
+  if (seleccionado && !lista.some(pd => pd.nombre === seleccionado)) lista.push({ nombre: seleccionado });
+  return lista.map(pd => `<option value="${escHtml(pd.nombre)}" ${pd.nombre === seleccionado ? 'selected' : ''}>${escHtml(pd.nombre)}</option>`).join('');
 }
 
 function changeProducto(i, nombre) {
@@ -1422,7 +1467,7 @@ function renderCierre() {
       <td class="font-bold">${p.nombre}</td>
       <td>${cant}</td>
       <td><input type="number" min="0" max="${cant}" value="${volvieron}" placeholder="0" 
-          onchange="updateVolvieron('${p.nombre}', this.value)" style="width:80px;background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--radius-sm);font-size:13px;outline:none;"></td>
+          onchange="updateVolvieron('${jsArg(p.nombre)}', this.value)" style="width:80px;background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--radius-sm);font-size:13px;outline:none;"></td>
       <td class="font-bold" style="color:${vendido > 0 ? 'var(--accent)' : 'var(--text3)'}">${vendido}</td>
       <td class="money">${fmt(p.precioVenta || 0)}</td>
       <td class="money text-accent">${fmt(ingreso)}</td>
@@ -1721,22 +1766,26 @@ function renderInsumosLista() {
 
 function renderRecetaLista() {
   const buscar = (document.getElementById('receta-buscar')?.value || '').toLowerCase();
-  const lista = PRODUCTOS_DEFAULT.filter(p => p.nombre.toLowerCase().includes(buscar));
+  const lista = todosLosProductos().filter(p => p.nombre.toLowerCase().includes(buscar));
   const el = document.getElementById('receta-prod-lista');
   el.innerHTML = lista.map(p => {
     const costo = getCostoProducto(p.nombre);
     const tieneReceta = !!state.recetas[p.nombre];
     const activo = recetaActivaNombre === p.nombre;
     return `
-    <div onclick="seleccionarReceta('${p.nombre}')" style="
+    <div onclick="seleccionarReceta('${jsArg(p.nombre)}')" style="
       padding:12px 16px; border-radius:var(--radius-sm); cursor:pointer; margin-bottom:6px;
       background:${activo ? 'rgba(232,160,69,0.1)' : 'var(--surface2)'};
       border:1px solid ${activo ? 'var(--accent)' : 'var(--border)'};
       transition:all 0.15s;
     ">
       <div class="flex justify-between items-center">
-        <span class="font-bold" style="font-size:13px">${p.nombre}</span>
-        <span class="badge ${tieneReceta ? 'badge-ok' : 'badge-neutral'}" style="font-size:10px">${tieneReceta ? '✓ Con receta' : 'Sin receta'}</span>
+        <span class="font-bold" style="font-size:13px">${escHtml(p.nombre)}</span>
+        <span class="flex gap-8 items-center">
+          ${p.custom ? '<span class="badge badge-accent" style="font-size:10px">Nuevo</span>' : ''}
+          <span class="badge ${tieneReceta ? 'badge-ok' : 'badge-neutral'}" style="font-size:10px">${tieneReceta ? '✓ Con receta' : 'Sin receta'}</span>
+          ${p.custom ? `<button class="btn-icon" style="font-size:11px;padding:2px 7px" title="Eliminar producto" onclick="event.stopPropagation(); eliminarProductoCustom('${jsArg(p.nombre)}')">✕</button>` : ''}
+        </span>
       </div>
       <div class="hint mt-8">Costo calculado: <strong style="color:var(--accent)">${fmt(costo)}</strong></div>
     </div>`;
@@ -1753,6 +1802,13 @@ function seleccionarReceta(nombre) {
   document.getElementById('receta-prod-nombre').textContent = nombre;
   document.getElementById('receta-costo-base').value = rec.costoBase || '';
   document.getElementById('receta-costo-produccion').value = rec.costoProduccion || '';
+  const sinReceta = document.getElementById('receta-sin-receta');
+  if (!state.recetas[nombre]) {
+    sinReceta.textContent = `Todavía no tiene receta: en Planificación se usa el costo cargado (${fmt(getCostoProducto(nombre))}).`;
+    sinReceta.style.display = 'block';
+  } else {
+    sinReceta.style.display = 'none';
+  }
 
   // Renderizar checkboxes de insumos
   const container = document.getElementById('receta-insumos-check');
@@ -1819,6 +1875,7 @@ function guardarReceta() {
   });
   saveState();
   renderRecetaLista();
+  document.getElementById('receta-sin-receta').style.display = 'none';
 
   // Feedback visual
   const btn = document.querySelector('#receta-editor .btn-primary');
@@ -1826,6 +1883,50 @@ function guardarReceta() {
   btn.textContent = '✅ Guardado';
   btn.style.background = 'var(--accent3)';
   setTimeout(() => { btn.textContent = orig; btn.style.background = ''; }, 1500);
+}
+
+// PRODUCTOS NUEVOS
+function abrirModalProducto() {
+  document.getElementById('producto-nombre').value = '';
+  document.getElementById('producto-costo').value = '';
+  document.getElementById('modal-producto').style.display = 'flex';
+  document.getElementById('producto-nombre').focus();
+}
+
+function cerrarModalProducto() {
+  document.getElementById('modal-producto').style.display = 'none';
+}
+
+function guardarProductoNuevo() {
+  const nombre = document.getElementById('producto-nombre').value.trim().replace(/\s+/g, ' ');
+  const costo = parseFloat(document.getElementById('producto-costo').value) || 0;
+  if (!nombre) { alert('Ingresá un nombre para el producto'); return; }
+  const existe = todosLosProductos().some(p => p.nombre.toLowerCase() === nombre.toLowerCase());
+  if (existe) { alert('Ya existe un producto con ese nombre.'); return; }
+  if (!state.productosCustom) state.productosCustom = [];
+  state.productosCustom.push({ nombre, costo });
+  saveState();
+  cerrarModalProducto();
+  document.getElementById('receta-buscar').value = '';
+  seleccionarReceta(nombre);
+}
+
+function eliminarProductoCustom(nombre) {
+  const usadoEn = state.eventos.filter(ev => ev.productos.some(p => p.nombre === nombre)).map(ev => ev.nombre);
+  if (usadoEn.length) {
+    alert(`No se puede eliminar "${nombre}" porque está cargado en: ${usadoEn.join(', ')}.\n\nPrimero quitalo de esos eventos en Planificación.`);
+    return;
+  }
+  if (!confirm(`¿Eliminar el producto "${nombre}"?`)) return;
+  state.productosCustom = (state.productosCustom || []).filter(p => p.nombre !== nombre);
+  delete state.recetas[nombre];
+  if (recetaActivaNombre === nombre) {
+    recetaActivaNombre = null;
+    document.getElementById('receta-editor').style.display = 'none';
+    document.getElementById('receta-editor-empty').style.display = 'block';
+  }
+  saveState();
+  renderRecetaLista();
 }
 
 // INSUMOS
